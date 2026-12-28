@@ -1,7 +1,7 @@
 {
   "name": "@reqall/opencode-plugin",
-  "version": "2026.10.4",
-  "description": "Reqall plugin for OpenCode — persistent semantic memory via MCP, skills, and lifecycle hooks",
+  "version": "2026.12.28",
+  "description": "Reqall plugin for OpenCode 1 and 2 — persistent semantic memory via MCP, skills, and lifecycle hooks",
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -10,14 +10,6 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs && npm pack --dry-run"
-  },
-  "peerDependencies": {
-    "@opencode-ai/plugin": ">=1.0.0"
-  },
-  "peerDependenciesMeta": {
-    "@opencode-ai/plugin": {
-      "optional": true
-    }
   },
   "files": [
     "index.js",
@@ -44,7 +36,7 @@
   },
   "engines": {
     "node": ">=20",
-    "opencode": ">=1.0.0"
+    "opencode": ">=1.18.29"
   },
   "license": "MIT"
 }
