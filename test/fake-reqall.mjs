@@ -14,6 +14,8 @@ const OLDER = {
   search: fields('query', 'project_name', 'limit'),
   list_records: { type: 'object', properties: { project_id: {}, status: {}, limit: {}, kind: kinds('issue', 'spec', 'todo') } },
   impact: fields('entity_id', 'entity_type', 'max_depth'),
+  list_links: fields('entity_id', 'entity_type', 'direction', 'limit'),
+  get_record: fields('id'),
 };
 const CURRENT = {
   upsert_project: fields('name', 'session_id'),
@@ -42,13 +44,15 @@ export const PROCEDURES = [
   { id: 21, kind: 'proc', status: 'inactive', title: 'PROC: Old release' },
 ];
 
-export function fakeReqall({ projectId = 42, records = SAMPLE_RECORDS, fail = false, older = false, events = [], affected = [] } = {}) {
+export function fakeReqall({ projectId = 42, records = SAMPLE_RECORDS, fail = false, older = false, events = [], affected = [], failing = [] } = {}) {
   const calls = [];
   const schemas = older ? OLDER : CURRENT;
   const answer = (name, args) => {
     switch (name) {
       case 'upsert_project': return { action: 'found', project: { id: projectId, name: args.name } };
-      case 'recall': case 'search': return { results: records };
+      case 'recall': case 'search': return { results: older ? records.map(({ body, ...rest }) => rest) : records };
+      case 'get_record': return { record: records.find((r) => r.id === args.id) };
+      case 'list_links': return { links: [{ source_id: 50, target_id: args.entity_id, relationship: 'tests' }, { source_id: args.entity_id, target_id: 3, relationship: 'related' }] };
       case 'list_records': return args.kind === 'proc' ? { records: PROCEDURES, total: 2 } : { records: records.filter((r) => r.status === 'open') };
       case 'unfinished': return {
         project: { id: projectId },
@@ -66,7 +70,7 @@ export function fakeReqall({ projectId = 42, records = SAMPLE_RECORDS, fail = fa
     if (!String(url).startsWith(FAKE_URL)) throw new Error(`unexpected URL ${url}`);
     const body = JSON.parse(init.body);
     calls.push({ method: body.method, name: body.params?.name, args: body.params?.arguments, auth: init.headers.Authorization });
-    if (fail) return new Response('nope', { status: 503 });
+    if (fail || failing.includes(body.params?.name)) return new Response('nope', { status: 503 });
     const result = body.method === 'tools/list'
       ? { tools: Object.entries(schemas).map(([name, inputSchema]) => ({ name, inputSchema })) }
       : { content: [{ type: 'text', text: `done\n${JSON.stringify({ ok: true, data: answer(body.params.name, body.params.arguments) })}` }] };

@@ -81,7 +81,10 @@ is in the tool list or schema you can see; use the fallback otherwise.
    when the tool schema lists it: from a spec it follows what implements it,
    tests it, is blocked by it or is contained in it, and lists records only
    related to it one hop out without following them further, where the
-   default follows outgoing links only. Skip this step for new work or simple
+   default follows outgoing links only. When it does not list `direction`, also
+   call `list_links` with `direction: "both"` (all pages): a record that
+   `implements`, `tests` or is a child of the one you change points at it, and
+   `impact` alone would miss it. Skip this step for new work or simple
    questions.
 
 8. **Present context** — Summarize findings concisely:
@@ -138,8 +141,9 @@ paraphrase), the `project_name`, and `include_body: true` with
 when `recall` is offered: a path can be a weak match by meaning, and `recall`
 leaves weak matches out. When a hit describes the behavior you are about to
 change, call `implications` on it (on an older server `impact`,
-with `direction: "semantic"` when the schema lists it). Records that are only
-`related` are worth a look but are not followed further.
+with `direction: "semantic"` when the schema lists it; without that direction,
+`list_links` with `direction: "both"`). Records that are only `related` are
+worth a look but are not followed further.
 
 ## Write attribution
 

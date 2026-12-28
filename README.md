@@ -98,7 +98,7 @@ Targets version 5 of the [Reqall plugin feature list](https://github.com/ReqallS
 | F10 Know what is unsaved | Partly | Writes, commands and subagent work are tracked; a decision made only in chat is not |
 | F11 Tell work from noise | Partly | Reading, read-only pipelines and routine Git and `gh` steps are ignored, by command name; a finding that touched no file is not noticed |
 | F12 Survive context loss | Partly | Kept through compaction, but not through a restart of OpenCode |
-| F13 Delegated agents | Yes | Subagents get the binding and label, and their work counts for the session that started them |
+| F13 Delegated agents | Partly | Subagents get the binding and label, and their work counts for the session that started them. The agent is asked to read back a record a subagent says it saved; the plugin does not check the report |
 | F14 Updates from elsewhere | Partly | Polled each prompt with `REQALL_API_KEY`; without one `reqall-context` asks the agent to |
 | F15 Triage | Yes | `/reqall-triage` |
 | F16 Review | Yes | `/reqall-review` |
@@ -123,6 +123,9 @@ A plugin option wins over its environment variable.
 | `pollIntervalMin` | `REQALL_POLL_INTERVAL_MIN` | `0` | Least minutes between update polls |
 | `mcp: false` | `REQALL_OPENCODE_MCP=off` | on | Do not add the MCP server |
 | `instructions: false` | — | on | Do not add `REQALL.md` |
+
+With a self-hosted `reqall` MCP server, set `REQALL_URL` as well: without it the
+plugin does not know the key belongs there and makes no lookups of its own.
 
 Also from the environment: `REQALL_API_KEY`, `REQALL_URL`,
 `REQALL_PROJECT_NAME`, `REQALL_WORKSPACE_ROOT`, `REQALL_MACHINE_NAME`.

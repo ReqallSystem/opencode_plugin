@@ -58,6 +58,7 @@ export function createServer({ env = process.env, fetch } = {}) {
     return {
       async config(cfg) {
         if (!cfg || typeof cfg !== 'object') return;
+        rt.checkServer(cfg.mcp?.reqall);
         if (rt.wantsMcp) {
           cfg.mcp ??= {};
           cfg.mcp.reqall ??= { ...rt.mcpServer, enabled: true };

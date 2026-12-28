@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractProjectHint, resolveProjectBinding } from '../lib/project-policy.mjs';
-import { ReqallClient, readSettings, resolveApiKey, resolveApiUrl, sessionLabel } from '../lib/reqall.mjs';
-import { bindProject, newSession, noteReqall, noteWork, reqallCall, statusText } from '../lib/session.mjs';
+import { ReqallClient, checkServer, readSettings, resolveApiKey, resolveApiUrl, sessionLabel } from '../lib/reqall.mjs';
+import { bindProject, newSession, noteReqall, noteWork, reqallCall, selectionText, statusText } from '../lib/session.mjs';
 
 export const HOST = 'OpenCode';
 export const MARK = '[reqall]';
@@ -40,7 +40,8 @@ export function readSkills() {
 }
 
 /** Per-instance state both API versions work on. */
-export function createRuntime({ env, fetch, options = {}, cwd }) {
+export function createRuntime({ env: hostEnv, fetch, options = {}, cwd }) {
+  const env = { ...hostEnv };
   const client = new ReqallClient({ env, ...(fetch ? { fetch } : {}) });
   const settings = readSettings(env, options);
   const sessions = new Map();
@@ -55,14 +56,17 @@ export function createRuntime({ env, fetch, options = {}, cwd }) {
     mcpServer: {
       type: 'remote', url: `${resolveApiUrl(env)}/mcp`, ...(key ? { headers: { Authorization: `Bearer ${key}` }, oauth: false } : {}),
     },
+    /** Keep the key from going anywhere but the user's own `reqall` server, when there is one. */
+    checkServer: (server) => checkServer(env, server?.url),
     label: (id) => sessionLabel('opencode', id),
     session(id) {
       if (!sessions.has(id)) sessions.set(id, newSession());
       return sessions.get(id);
     },
     bind(state, prompt) {
-      state.selected = extractProjectHint(prompt) || state.selected;
-      bindProject(state, resolveProjectBinding(cwd, env, prompt, state.selected).name);
+      const chosen = selectionText(prompt);
+      state.selected = extractProjectHint(chosen) || state.selected;
+      bindProject(state, resolveProjectBinding(cwd, env, chosen, state.selected).name);
     },
     /** Take in a finished tool call for the session that owns it. */
     track(root, id, tool, args, output, failed) {
@@ -73,7 +77,7 @@ export function createRuntime({ env, fetch, options = {}, cwd }) {
       else noteWork(state, tool, args, { failed });
     },
     async status(id) {
-      const reachable = client.configured && Boolean(await client.listTools({ signal: AbortSignal.timeout(5_000) }));
+      const reachable = await client.check({ signal: AbortSignal.timeout(5_000) });
       return statusText(sessions.get(id) ?? newSession(), {
         host: HOST, label: this.label(id), configured: client.configured, reachable, settings, url: resolveApiUrl(env),
       });

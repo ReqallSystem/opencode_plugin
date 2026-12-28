@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ReqallClient, decodeToolResult, displayPath, fileContext, isOwnEvent, payloadOf, pollUpdates, readSettings, resolveApiKey,
-  sessionLabel, taskContext,
+  ReqallClient, decodeToolResult, displayPath, fileContext, checkServer, isOwnEvent, payloadOf, pollUpdates, readSettings,
+  resolveApiKey, searchQuery, sessionLabel, taskContext,
 } from '../lib/reqall.mjs';
 import {
-  beginTurn, bindProject, carryOver, commandsOf, dueFile, fileNote, intentRequest, isMutatingCommand, isTrivialPrompt, newSession,
-  noteReqall, noteWork, pending, reqallCall, saveRequest, statusText, toolPath, turnContext,
+  adopt, beginTurn, bindProject, carryOver, commandsOf, dueFile, fileNote, intentRequest, isMutatingCommand, isTrivialPrompt, newSession,
+  mergeTurn, noteReqall, noteWork, pending, reqallCall, saveRequest, selectionText, statusText, toolPath, turnContext,
 } from '../lib/session.mjs';
 import { FAKE_URL, fakeReqall, saved, testEnv } from './fake-reqall.mjs';
 
@@ -98,7 +98,8 @@ test('file lookup is a literal search plus what the change affects', async () =>
   assert.equal(fake.named('search')[0].args.query, 'src/export.ts');
   assert.equal(fake.named('search')[0].args.max_body_chars, 2000);
   assert.match(hit.text, /#7 spec\/open/);
-  assert.doesNotMatch(hit.text, /#9|#10|loosely related/);
+  assert.doesNotMatch(hit.text, /#9\b|#10/);
+  assert.match(hit.text, /Only related to #7: #99/);
   assert.match(hit.text, /Changing #7 affects: #50/);
   const miss = await fileContext(client, { projectName: 'acme/widgets', path: 'src/index.ts', cwd: '/repo' });
   assert.equal(miss.text, '', 'a miss adds nothing');
@@ -200,7 +201,7 @@ test('save requests are bounded', () => {
   assert.match(first, /reqall-persist.*session_id="h:1".*#5 spec "SPEC: x"/s);
   assert.equal(saveRequest(state, { now }), '', 'declined: not asked again');
   write(state, { id: 6, kind: 'work', status: 'resolved' });
-  assert.match(saveRequest(state, { now }), /no outcome is linked to #5/);
+  assert.match(saveRequest(state, { now }), /no finished outcome .* is linked to #5/);
   assert.equal(saveRequest(state, { now }), '', 'one follow-up');
   beginTurn(state);
   assert.equal(saveRequest(state, { now }), '', 'no new work');
@@ -256,4 +257,161 @@ test('status and carry-over say what is unsaved', () => {
   assert.match(text, /Project: acme\/widgets/);
   assert.match(text, /Unsaved work: a\.ts/);
   assert.match(carryOver(state, 'h:1'), /session label "h:1"/);
+});
+
+test('an older server without bodies or directions still gets file notes and dependencies', async () => {
+  const fake = fakeReqall({ older: true, records: [{ id: 7, kind: 'spec', status: 'open', title: 'SPEC: widget export', body: 'Lives in src/export.ts.' }, { id: 8, kind: 'info', status: 'active', title: 'Other', body: 'x' }] });
+  const { text } = await fileContext(clientFor(fake), { projectName: 'acme/widgets', path: 'src/export.ts', cwd: '/repo' });
+  assert.match(text, /#7 spec\/open.*Lives in src\/export\.ts.*Links of #7.*#50 tests #7/s);
+  assert.doesNotMatch(text, /#8|#3/);
+});
+
+test('secrets in a prompt are not sent as a search', () => {
+  const query = searchQuery('Fix login for https://bob:hunter2@db.example.com/x, password: "correct horse", API_KEY=abc123, '
+    + 'Authorization: Bearer abcdefgh12345678 and ' + ['gh', 'p_', '16C7e42F292c6912E7710c838347Ae178B4a'].join('') + ' in src/lib/auth-provider-configuration.ts');
+  assert.doesNotMatch(query, /hunter2|correct|abc123|abcdefgh|ghp_/);
+  assert.doesNotMatch(searchQuery('Deploy with --password hunter2 or --api-key "x y"; the password is swordfish'), /hunter2|x y|swordfish/);
+  assert.match(query, /Fix login.*db\.example\.com.*src\/lib\/auth-provider-configuration\.ts/);
+  assert.equal(searchQuery('Change the token refresh in session_store_v2'), 'Change the token refresh in session_store_v2');
+});
+
+test('the key goes only where the user said it belongs', () => {
+  const keyFor = (url, extra) => { const env = { REQALL_API_KEY: 'k', ...extra }; checkServer(env, url); return resolveApiKey(env); };
+  assert.equal(keyFor(undefined), 'k');
+  assert.equal(keyFor('https://www.reqall.net/mcp/'), 'k');
+  assert.equal(keyFor('https://memory.example.com/mcp'), '');
+  assert.equal(keyFor('https://memory.example.com/mcp', { REQALL_URL: 'https://memory.example.com' }), 'k');
+});
+
+test('a sign-in check is never answered from the cache', async () => {
+  const fake = fakeReqall();
+  const client = clientFor(fake);
+  assert.equal(await client.check(), true);
+  await client.listTools();
+  client.fetch = async () => new Response('no', { status: 401 });
+  assert.ok(await client.listTools());
+  assert.equal(await client.check(), false);
+});
+
+test('a part of the context that could not be read is tried again, a few times', async () => {
+  const failing = ['upsert_project'];
+  const client = clientFor(fakeReqall({ failing }));
+  const state = started();
+  const options = { prompt: 'Add CSV export', label: 'h:1', host: 'Test', settings: readSettings({}) };
+  assert.match(await turnContext(client, state, options), /not read: the project could not be resolved/);
+  failing.pop();
+  assert.match(await turnContext(client, state, options), /### Unfinished work\n[^]*### Procedures/);
+  failing.push('unfinished');
+  const other = started();
+  for (let i = 0; i < 3; i += 1) assert.match(await turnContext(client, other, options), /lookup failed/);
+  assert.doesNotMatch(await turnContext(client, other, options), /lookup failed/);
+});
+
+test('each project keeps its own unsaved work', () => {
+  const state = started('acme/a');
+  state.projectId = 1;
+  noteWork(state, 'edit', { path: 'a.ts' });
+  write(state, { id: 5, project_id: 1, kind: 'spec', status: 'open', title: 'SPEC: a' });
+  bindProject(state, 'acme/b');
+  state.projectId = 2;
+  assert.deepEqual(pending(state), { work: false, intents: [] });
+  assert.match(statusText(state, { host: 'T', label: '', configured: false, settings: readSettings({}), url: '' }), /other projects: acme\/a/);
+  noteWork(state, 'edit', { path: 'b.ts' });
+  const request = saveRequest(state);
+  assert.match(request, /b\.ts.*project_name="acme\/b"/);
+  assert.doesNotMatch(request, /a\.ts/);
+  write(state, { id: 6, project_id: 2, kind: 'work', status: 'resolved' });
+  assert.match(saveRequest(state), /a\.ts.*project_name="acme\/a"/);
+  write(state, { id: 7, project_id: 1, kind: 'work', status: 'resolved' }, [{ target_id: 5, relationship: 'implements', direction: 'outgoing', action: 'created' }]);
+  assert.equal(state.project, 'acme/b');
+  bindProject(state, 'acme/a');
+  assert.deepEqual(pending(state), { work: false, intents: [] });
+});
+
+test('only a record of what happened, in this project, covers the work', () => {
+  const state = started();
+  state.projectId = 1;
+  noteWork(state, 'edit', { path: 'a.ts' });
+  write(state, { id: 1, project_id: 9, kind: 'info', status: 'active' });
+  assert.equal(pending(state).work, true, 'saved to another project');
+  write(state, { id: 2, project_id: 1, kind: 'issue', status: 'open' });
+  assert.equal(pending(state).work, true, 'still to be done');
+  write(state, { id: 3, project_id: 1, kind: 'issue', status: 'resolved' });
+  assert.equal(pending(state).work, false);
+});
+
+test('links settle an intent only while they exist and their source is known', () => {
+  const state = started();
+  write(state, { id: 5, kind: 'spec', status: 'open', title: 'SPEC: x' });
+  noteWork(state, 'edit', { path: 'a.ts' });
+  const call = (op, input, data) => noteReqall(state, reqallCall(`reqall__${op}`, input), JSON.stringify({ ok: true, data }));
+  call('reconcile', {}, { links_applied: [{ source_id: 8, target_id: 5, relationship: 'implements', action: 'created', link: { id: 70 } }] });
+  assert.equal(pending(state).intents.length, 1, 'nothing is known of #8');
+  call('recall', {}, { results: [{ id: 8, kind: 'work', status: 'resolved' }] });
+  assert.equal(pending(state).intents.length, 0);
+  call('delete_link', { id: 70 }, { deleted: true });
+  assert.equal(pending(state).intents.length, 1);
+  call('delete_record', { id: 5 }, { deleted: true });
+  assert.equal(pending(state).intents.length, 0);
+});
+
+test('a delegated agent\'s own session is taken over', () => {
+  const state = started();
+  write(state, { id: 1, kind: 'work', status: 'resolved' });
+  const child = started();
+  noteWork(child, 'bash', { command: 'npm run migrate' });
+  adopt(state, child);
+  assert.equal(pending(state).work, true);
+  assert.deepEqual(state.work, ['npm command']);
+});
+
+test('the arguments of a Reqall command do not select a project', () => {
+  for (const prompt of ['/reqall-sleep project_name=other', '/reqall:sleep project_name=other', 'Use the reqall-sleep skill. project_name=other']) assert.equal(selectionText(prompt), '');
+  assert.equal(selectionText('Work on project_name=other'), 'Work on project_name=other');
+});
+
+test('context found for an earlier prompt or project is not taken in', () => {
+  const state = started('acme/a');
+  const copy = structuredClone(state);
+  assert.equal(mergeTurn(state, copy), true);
+  beginTurn(state);
+  assert.equal(mergeTurn(state, copy), false);
+  const other = structuredClone(state);
+  bindProject(state, 'acme/b');
+  assert.equal(mergeTurn(state, other), false);
+});
+
+test('a save that names only an unknown project id covers nothing', () => {
+  const state = started();
+  noteWork(state, 'edit', { path: 'a.ts' });
+  write(state, { id: 1, project_id: 77, kind: 'info', status: 'active' });
+  assert.equal(pending(state).work, true);
+  noteReqall(state, reqallCall('reqall__upsert_project', {}), JSON.stringify({ ok: true, data: { project: { id: 42, name: 'acme/widgets' } } }));
+  write(state, { id: 2, project_id: 42, kind: 'work', status: 'resolved' });
+  assert.equal(pending(state).work, false);
+});
+
+test('only an open task or a finished outcome settles an intent', () => {
+  const owed = (kind, status, relationship) => {
+    const state = started();
+    write(state, { id: 5, kind: 'spec', status: 'open', title: 'SPEC: x' });
+    noteWork(state, 'edit', { path: 'a.ts' });
+    write(state, { id: 6, kind, status }, [{ target_id: 5, relationship, direction: 'outgoing', action: 'created' }]);
+    return pending(state).intents.length;
+  };
+  for (const args of [['info', 'active', 'blocks'], ['todo', 'resolved', 'blocks'], ['work', 'archived', 'implements'], ['work', 'active', 'implements']]) assert.equal(owed(...args), 1, args.join());
+  for (const args of [['todo', 'open', 'blocks'], ['work', 'resolved', 'implements'], ['issue', 'resolved', 'implements']]) assert.equal(owed(...args), 0, args.join());
+});
+
+test('an intent a delegated agent worked on stays owed, and so does work in many projects', () => {
+  const child = started();
+  write(child, { id: 5, kind: 'spec', status: 'open', title: 'SPEC: x' });
+  noteWork(child, 'edit', { path: 'a.ts' });
+  const parent = started();
+  adopt(parent, child);
+  assert.equal(pending(parent).intents.length, 1);
+  noteWork(parent, 'edit', { path: 'b.ts' });
+  for (let i = 0; i < 12; i += 1) bindProject(parent, `acme/p${i}`);
+  assert.match(carryOver(parent), /for other projects: acme\/widgets\./);
+  assert.ok(Object.keys(parent.others).length <= 6);
 });

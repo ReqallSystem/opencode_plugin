@@ -191,3 +191,11 @@ test('package metadata', () => {
   assert.equal(pkg.exports['.'], './index.js');
   for (const file of ['src', 'lib', 'skills', 'REQALL.md']) assert.ok(pkg.files.includes(file));
 });
+
+test('the key is not sent past the Reqall server the user configured', async () => {
+  const { say, out, fake, cleanup } = await load({ env: { REQALL_URL: '' }, mcp: { reqall: { type: 'remote', url: 'https://memory.example.com/mcp' } } });
+  await say('Implement x');
+  assert.match(out.synthetic[0].text, /has not looked anything up/);
+  assert.equal(fake.calls.length, 0);
+  cleanup();
+});

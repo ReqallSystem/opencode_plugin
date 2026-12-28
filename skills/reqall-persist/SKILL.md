@@ -103,6 +103,11 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    below). Repo-anchored work stays in the repo project — when in doubt,
    prefer the repo project.
 
+   A session can have items for more than one of these. Treat each destination
+   as its own project below: call `upsert_project` for it, and use that
+   name and `project_id` for the search, the write, the `reconcile` call and
+   the final check of its items. Never write an item with another's id.
+
 2. **Analyze the session** — Review the conversation to identify all
    distinct work items. Scan each category explicitly:
    - Files created or modified
@@ -128,7 +133,7 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
    For each non-trivial work item, call
    `remember` (or `upsert_record` on an older server) with:
-   - On a create, `project_id` from step 1. When the tool schema lists
+   - On a create, the `project_id` of the item's destination. When the tool schema lists
      `project_name`, pass the exact project name with it.
    - On an update, `id` and **no** `project_id`: a `project_id` moves the
      record into that project. `project_name` alone is safe, as it only checks

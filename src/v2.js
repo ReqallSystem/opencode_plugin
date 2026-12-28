@@ -47,11 +47,11 @@ export function createSetup({ env = process.env, fetch } = {}) {
       return root;
     }
 
-    if (rt.wantsMcp) {
-      await ctx.mcp.transform((editor) => {
-        if (!editor.get('reqall')) editor.set('reqall', rt.mcpServer);
-      });
-    }
+    await ctx.mcp.transform((editor) => {
+      const own = editor.get('reqall');
+      if (own) rt.checkServer(own);
+      else if (rt.wantsMcp) editor.set('reqall', rt.mcpServer);
+    });
     const skills = readSkills();
     await ctx.skill.transform((editor) => {
       for (const { id, description, path, content, userOnly } of skills) {
